@@ -1087,7 +1087,7 @@ func main() {
 		log.Printf("register: %s (%s)\n", handler.path, handler.cmd)
 	}
 
-	listener, err := net.Listen("tcp", net.JoinHostPort(appConfig.host, strconv.Itoa(appConfig.port)))
+	listener, err := newListener(appConfig.host, appConfig.port, appConfig.inetd)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -1103,19 +1103,38 @@ func main() {
 		server.ReadTimeout = time.Duration(appConfig.timeout) * time.Second
 	}
 
-	serveErr := make(chan error, 1)
+	var (
+		watcher  *idleWatcher
+		pausable *pausableListener
+	)
+	if appConfig.idleTimeout > 0 {
+		pausable, err = newPausableListener(listener)
+		if err != nil {
+			log.Fatal(err)
+		}
+		listener = pausable
+		watcher = newIdleWatcher(server, http.DefaultServeMux, time.Duration(appConfig.idleTimeout)*time.Second)
+	}
+
 	go func() {
+		var err error
 		if len(appConfig.cert) > 0 && len(appConfig.key) > 0 {
-			serveErr <- server.ServeTLS(listener, appConfig.cert, appConfig.key)
+			err = server.ServeTLS(listener, appConfig.cert, appConfig.key)
 		} else {
-			serveErr <- server.Serve(listener)
+			err = server.Serve(listener)
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
 		}
 	}()
 
-	select {
-	case err := <-serveErr:
-		log.Fatal(err)
-	case <-shutdownCtx.Done():
+	if watcher == nil {
+		<-shutdownCtx.Done()
+	} else if waitIdle(shutdownCtx, watcher, pausable) {
+		log.Printf("no requests for %d seconds, exit", appConfig.idleTimeout)
+		// a request could still start at the last moment on an open connection, wait for it without a limit, until SIGINT/SIGTERM
+		_ = server.Shutdown(shutdownCtx)
+		waitGroupContext(shutdownCtx, appConfig.hijacked)
 	}
 
 	// a second Ctrl-C stops the server at once
@@ -1130,14 +1149,7 @@ func main() {
 	}
 
 	// server.Shutdown doesn't wait for hijacked connections (websocket)
-	hijackedDone := make(chan struct{})
-	go func() {
-		appConfig.hijacked.Wait()
-		close(hijackedDone)
-	}()
-	select {
-	case <-hijackedDone:
-	case <-ctx.Done():
+	if !waitGroupContext(ctx, appConfig.hijacked) {
 		log.Printf("shutdown failed: websocket connections are not closed within %s", shutdownTimeout)
 	}
 }

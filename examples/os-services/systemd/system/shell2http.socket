@@ -1,0 +1,11 @@
+# /etc/systemd/system/shell2http.socket
+
+[Unit]
+Description=shell2http socket
+
+[Socket]
+# all interfaces, IPv4 and IPv6; only one ListenStream is allowed
+ListenStream=80
+
+[Install]
+WantedBy=sockets.target

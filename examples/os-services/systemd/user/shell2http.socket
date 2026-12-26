@@ -1,0 +1,11 @@
+# ~/.config/systemd/user/shell2http.socket
+
+[Unit]
+Description=shell2http socket
+
+[Socket]
+# only one ListenStream is allowed
+ListenStream=127.0.0.1:8080
+
+[Install]
+WantedBy=sockets.target

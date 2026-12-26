@@ -1,0 +1,15 @@
+# /etc/systemd/system/shell2http.service
+
+[Unit]
+Description=shell2http
+
+[Service]
+ExecStart=/usr/bin/shell2http -inetd -idle-timeout=300 /date date
+# log to a file, LogsDirectory creates /var/log/shell2http
+#ExecStart=/usr/bin/shell2http -inetd -idle-timeout=300 -log=/var/log/shell2http/shell2http.log /date date
+#LogsDirectory=shell2http
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# run commands as a temporary unprivileged user, or set an existing one: User=name
+DynamicUser=yes

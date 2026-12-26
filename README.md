@@ -48,6 +48,9 @@ Usage
                             on timeout the shell and all processes it started are killed,
                             also limits reading of the request body, recommended with -one-thread
         -no-log-timestamp : log output without timestamps
+        -inetd            : accept connections from the listening socket on STDIN, for start by systemd, launchd or inetd
+                            (-host and -port are ignored, see "Run as a service")
+        -idle-timeout=N   : exit after N seconds without requests (default 0 - never)
         -version
         -help
 
@@ -238,7 +241,13 @@ shell2http /run 'some_command >/dev/null 2>&1 & echo started'
 shell2http /run 'some_command >/tmp/cmd.log 2>&1 & echo started'
 ```
 
-The background process keeps running even after shell2http server is stopped.
+The background process keeps running even after shell2http server is stopped
+(except under systemd, see [examples/os-services](examples/os-services)).
+</details>
+
+<details><summary>Start on demand by systemd, launchd or inetd</summary>
+
+Config files for Linux and macOS services, also without sudo: [examples/os-services](examples/os-services)
 </details>
 
 <details><summary>Proxy with cache in files (for debug API with rate limit)</summary>
@@ -325,6 +334,18 @@ Build and run container:
 
 In some cases, such as when multiple shell scripts are running and the main script doesn't wait them properly,
 you can use `--init` option for `docker run` for prevent zombie processes, see Docker [run reference](https://docs.docker.com/reference/cli/docker/container/run/#init) and about [multiple processes in a container](https://docs.docker.com/engine/containers/multi-service_container/).
+
+Run as a service (systemd, launchd, inetd)
+------------------------------------------
+
+The OS can start shell2http on the first connection, and shell2http can exit when it is not used:
+
+  * `-inetd` - accept connections from the listening socket on STDIN, which is opened by systemd, launchd or inetd
+  * `-idle-timeout=N` - exit after N seconds without requests, the next connection starts it again
+
+It works for system services (eg: on port 80, but without running commands as root) and for services of an ordinary user, without sudo.
+
+See config files and instructions for Linux and macOS: [examples/os-services](examples/os-services)
 
 SSL
 ---
