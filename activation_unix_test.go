@@ -45,7 +45,11 @@ func inetdCommand(t *testing.T, args ...string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(executable, "-test.run=^Test_inetdHelper$")
-	cmd.Env = append(os.Environ(), inetdArgsVar+"="+strings.Join(args, "\n"))
+	cmd.Env = append(os.Environ(),
+		inetdArgsVar+"="+strings.Join(args, "\n"),
+		// with -race a process sleeps for 1 second at exit by default, it breaks the measurement of the exit time
+		"GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"),
+	)
 	return cmd
 }
 
@@ -277,7 +281,9 @@ func Test_inetd_idleHTTP2ConnectionDoesNotDelayExit(t *testing.T) {
 
 	start := time.Now()
 	expectExit(t, exited)
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
+	// 1 second of the idle timeout, and up to 1 second more if the client doesn't close the connection after GOAWAY
+	// (eg: Go 1.26), then the server closes it. Waiting for the connection until shutdownTimeout takes 4 seconds
+	if elapsed := time.Since(start); elapsed > 3500*time.Millisecond {
 		t.Errorf("the open connection has delayed the exit: %s", elapsed)
 	}
 }
