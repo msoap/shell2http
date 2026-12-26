@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ~/Library/LaunchAgents/local.shell2http.plist, replace USERNAME below -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.shell2http</string>
+  <key>ProgramArguments</key>
+  <array>
+    <!-- on Intel: /usr/local/bin/shell2http -->
+    <string>/opt/homebrew/bin/shell2http</string>
+    <string>-inetd</string>
+    <string>-idle-timeout=300</string>
+    <string>/date</string><string>date</string>
+  </array>
+  <!-- the path must be absolute, without ~ and $HOME -->
+  <key>StandardErrorPath</key><string>/Users/USERNAME/Library/Logs/shell2http.log</string>
+  <key>inetdCompatibility</key>
+  <dict><key>Wait</key><true/></dict>
+  <key>Sockets</key>
+  <dict>
+    <key>Listeners</key>
+    <dict>
+      <!-- use an IP address and SockFamily, "localhost" opens two sockets, but only one of them is served at a time -->
+      <key>SockNodeName</key><string>127.0.0.1</string>
+      <key>SockServiceName</key><string>8080</string>
+      <key>SockFamily</key><string>IPv4</string>
+    </dict>
+  </dict>
+</dict>
+</plist>

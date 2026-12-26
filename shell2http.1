@@ -1,7 +1,7 @@
 .\" generated with Ronn/v0.7.3
 .\" http://github.com/rtomayko/ronn/tree/0.7.3
 .
-.TH "SHELL2HTTP" "" "November 2026" "" ""
+.TH "SHELL2HTTP" "" "December 2026" "" ""
 HTTP\-server designed to execute shell commands\. It is suitable for development, prototyping or remote control, facilitates rapid iteration and testing of shell\-based functionalities\. Easy to set up using just two command\-line arguments: URL\-path and shell command\. Next, when an HTTP request is made for the specified path, the stdout of the shell script will be returned, that\'s all\.
 .
 .SH "Usage"
@@ -38,6 +38,9 @@ options:
                         on timeout the shell and all processes it started are killed,
                         also limits reading of the request body, recommended with \-one\-thread
     \-no\-log\-timestamp : log output without timestamps
+    \-inetd            : accept connections from the listening socket on STDIN, for start by systemd, launchd or inetd
+                        (\-host and \-port are ignored, see "Run as a service")
+    \-idle\-timeout=N   : exit after N seconds without requests (default 0 \- never)
     \-version
     \-help
 .
@@ -340,7 +343,10 @@ shell2http /run \'some_command >/tmp/cmd\.log 2>&1 & echo started\'
 .IP "" 0
 .
 .P
-The background process keeps running even after shell2http server is stopped\.
+The background process keeps running even after shell2http server is stopped (except under systemd, see \fIexamples/os\-services\fR)\.
+.
+.SS "Start on demand by systemd, launchd or inetd"
+Config files for Linux and macOS services, also without sudo: \fIexamples/os\-services\fR
 .
 .SS "Proxy with cache in files (for debug API with rate limit)"
 get \fBhttp://api\.url/\fR as \fBhttp://localhost:8080/get?url=http://api\.url/\fR
@@ -469,6 +475,23 @@ docker run \-\-rm \-p 8080:8080 date\-server
 .
 .P
 In some cases, such as when multiple shell scripts are running and the main script doesn\'t wait them properly, you can use \fB\-\-init\fR option for \fBdocker run\fR for prevent zombie processes, see Docker run reference \fIhttps://docs\.docker\.com/reference/cli/docker/container/run/#init\fR and about multiple processes in a container \fIhttps://docs\.docker\.com/engine/containers/multi\-service_container/\fR\.
+.
+.SH "Run as a service (systemd, launchd, inetd)"
+The OS can start shell2http on the first connection, and shell2http can exit when it is not used:
+.
+.IP "\(bu" 4
+\fB\-inetd\fR \- accept connections from the listening socket on STDIN, which is opened by systemd, launchd or inetd
+.
+.IP "\(bu" 4
+\fB\-idle\-timeout=N\fR \- exit after N seconds without requests, the next connection starts it again
+.
+.IP "" 0
+.
+.P
+It works for system services (eg: on port 80, but without running commands as root) and for services of an ordinary user, without sudo\.
+.
+.P
+See config files and instructions for Linux and macOS: \fIexamples/os\-services\fR
 .
 .SH "SSL"
 Run https server:

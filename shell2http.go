@@ -1087,7 +1087,7 @@ func main() {
 		log.Printf("register: %s (%s)\n", handler.path, handler.cmd)
 	}
 
-	listener, err := net.Listen("tcp", net.JoinHostPort(appConfig.host, strconv.Itoa(appConfig.port)))
+	listener, err := newListener(appConfig.host, appConfig.port, appConfig.inetd)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -1103,6 +1103,21 @@ func main() {
 		server.ReadTimeout = time.Duration(appConfig.timeout) * time.Second
 	}
 
+	idleCtx, setIdle := context.WithCancel(context.Background())
+	defer setIdle()
+	var conns sync.WaitGroup // open connections, tracked only with -idle-timeout
+	if appConfig.idleTimeout > 0 {
+		server.ConnState = func(_ net.Conn, state http.ConnState) {
+			switch state {
+			case http.StateNew:
+				conns.Add(1)
+			case http.StateClosed, http.StateHijacked:
+				conns.Done()
+			}
+		}
+		server.Handler = mwIdleExit(http.DefaultServeMux, time.Duration(appConfig.idleTimeout)*time.Second, setIdle)
+	}
+
 	serveErr := make(chan error, 1)
 	go func() {
 		if len(appConfig.cert) > 0 && len(appConfig.key) > 0 {
@@ -1116,6 +1131,16 @@ func main() {
 	case err := <-serveErr:
 		log.Fatal(err)
 	case <-shutdownCtx.Done():
+	case <-idleCtx.Done():
+		log.Printf("no requests for %d seconds, exit", appConfig.idleTimeout)
+		// a connection could be accepted at the last moment, and server.Shutdown drops connections without a request,
+		// so stop accepting, wait for the end of the accept loop, and serve the accepted connections first
+		_ = listener.Close()
+		_ = <-serveErr
+		server.SetKeepAlivesEnabled(false) // also closes idle connections
+		drainCtx, cancelDrain := context.WithTimeout(shutdownCtx, shutdownTimeout)
+		waitGroupContext(drainCtx, &conns)
+		cancelDrain()
 	}
 
 	// a second Ctrl-C stops the server at once
@@ -1130,14 +1155,7 @@ func main() {
 	}
 
 	// server.Shutdown doesn't wait for hijacked connections (websocket)
-	hijackedDone := make(chan struct{})
-	go func() {
-		appConfig.hijacked.Wait()
-		close(hijackedDone)
-	}()
-	select {
-	case <-hijackedDone:
-	case <-ctx.Done():
+	if !waitGroupContext(ctx, appConfig.hijacked) {
 		log.Printf("shutdown failed: websocket connections are not closed within %s", shutdownTimeout)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -53,6 +54,7 @@ type Config struct {
 	port          int             // server port
 	cache         int             // caching command out (in seconds)
 	timeout       int             // timeout for shell command (in seconds)
+	idleTimeout   int             // exit after this time without requests (in seconds), 0 - never
 	host          string          // server host
 	exportVars    string          // list of environment vars for export to script
 	shell         string          // custom shell
@@ -66,6 +68,7 @@ type Config struct {
 	setForm       bool            // parse form from URL
 	noIndex       bool            // don't generate index page
 	addExit       bool            // add /exit command
+	inetd         bool            // accept connections from the listening socket on stdin
 	oneThread     bool            // run each shell commands in one thread
 	showErrors    bool            // returns the standard output even if the command exits with a non-zero exit code
 	includeStderr bool            // also returns output written to stderr (default is stdout only)
@@ -101,7 +104,7 @@ func getConfig() (*Config, error) {
 		cfg.defaultShell, cfg.defaultShOpt = defaultShellPOSIX, "-c"
 	}
 
-	flag.StringVar(&logFilename, "log", "", "log `filename`, default - STDOUT")
+	flag.StringVar(&logFilename, "log", "", "log `filename`, default - STDERR")
 	flag.BoolVar(&noLogTimestamp, "no-log-timestamp", false, "log output without timestamps")
 	flag.IntVar(&cfg.port, "port", defaultPort, "`port` for http server")
 	flag.StringVar(&cfg.host, "host", "", "`host` for http server")
@@ -121,6 +124,8 @@ func getConfig() (*Config, error) {
 	flag.StringVar(&cfg.key, "key", "", "SSL private key `/path/...`")
 	flag.Var(&cfg.auth, "basic-auth", "setup HTTP Basic Authentication (\"user_name:password\"), can be used several times")
 	flag.IntVar(&cfg.timeout, "timeout", 0, "set `timeout` for execute shell command (in seconds)")
+	flag.BoolVar(&cfg.inetd, "inetd", false, "accept connections from the listening socket on STDIN, for start by systemd, launchd or inetd (-host and -port are ignored)")
+	flag.IntVar(&cfg.idleTimeout, "idle-timeout", 0, "exit after this time without requests (in `seconds`), 0 - never")
 
 	formCheck := flag.String("form-check", "", "regexp for check form fields (pass only vars that match the regexp)")
 
@@ -145,6 +150,9 @@ func getConfig() (*Config, error) {
 			return nil, fmt.Errorf("error opening log file: %v", err)
 		}
 		log.SetOutput(fhLog)
+	} else if cfg.inetd && isSameFile(os.Stdin, os.Stderr) {
+		// stderr is the listening socket too, on Linux the first write to it would kill the server by SIGPIPE
+		log.SetOutput(io.Discard)
 	}
 
 	if noLogTimestamp {
@@ -154,6 +162,14 @@ func getConfig() (*Config, error) {
 	if len(cfg.cert) > 0 && len(cfg.key) == 0 ||
 		len(cfg.cert) == 0 && len(cfg.key) > 0 {
 		return nil, fmt.Errorf("requires both -cert and -key options")
+	}
+
+	if cfg.inetd {
+		cfg.host, cfg.port = "", 0 // ignored, the port in the log is taken from the socket
+	}
+
+	if cfg.idleTimeout < 0 {
+		return nil, fmt.Errorf("-idle-timeout must not be negative, got: %d", cfg.idleTimeout)
 	}
 
 	if len(cfg.auth.users) == 0 && len(os.Getenv(shBasicAuthVar)) > 0 {

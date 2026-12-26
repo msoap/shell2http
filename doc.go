@@ -48,6 +48,9 @@ Usage:
 		                    on timeout the shell and all processes it started are killed,
 		                    also limits reading of the request body, recommended with -one-thread
 		-no-log-timestamp : log output without timestamps
+		-inetd            : accept connections from the listening socket on STDIN, for start by systemd, launchd or inetd
+		                    (-host and -port are ignored)
+		-idle-timeout=N   : exit after N seconds without requests, default - never
 		-version
 		-help
 
