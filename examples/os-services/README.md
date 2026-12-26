@@ -208,4 +208,5 @@ If you keep logs in the journal, add `-no-log-timestamp`, the journal has its ow
   * without `StandardError`, `StandardErrorPath` and `-log` there can be no logs at all: STDERR is the socket
   * the memory cache (`-cache`) is lost when the server exits
   * background processes (`/run 'some_command >/dev/null 2>&1 & echo started'`) are killed by systemd when the server exits,
-    `KillMode=process` in the service file prevents this, but it's not recommended by the systemd documentation
+    `KillMode=process` in the service file prevents this, but it's not recommended by the systemd documentation.
+    launchd kills them too, unless `AbandonProcessGroup` is set, as in the example. Remove this key if you want them to be killed

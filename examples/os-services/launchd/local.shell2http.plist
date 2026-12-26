@@ -14,6 +14,9 @@
   </array>
   <!-- the path must be absolute, without ~ and $HOME -->
   <key>StandardErrorPath</key><string>/Users/USERNAME/Library/Logs/shell2http.log</string>
+  <!-- keep background processes started by commands (some_command >/dev/null 2>&1 &) when the server exits,
+       eg: after -idle-timeout. Remove this key if you want launchd to kill them together with the server -->
+  <key>AbandonProcessGroup</key><true/>
   <key>inetdCompatibility</key>
   <dict><key>Wait</key><true/></dict>
   <key>Sockets</key>

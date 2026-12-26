@@ -1103,44 +1103,38 @@ func main() {
 		server.ReadTimeout = time.Duration(appConfig.timeout) * time.Second
 	}
 
-	idleCtx, setIdle := context.WithCancel(context.Background())
-	defer setIdle()
-	var conns sync.WaitGroup // open connections, tracked only with -idle-timeout
+	var (
+		watcher  *idleWatcher
+		pausable *pausableListener
+	)
 	if appConfig.idleTimeout > 0 {
-		server.ConnState = func(_ net.Conn, state http.ConnState) {
-			switch state {
-			case http.StateNew:
-				conns.Add(1)
-			case http.StateClosed, http.StateHijacked:
-				conns.Done()
-			}
+		pausable, err = newPausableListener(listener)
+		if err != nil {
+			log.Fatal(err)
 		}
-		server.Handler = mwIdleExit(http.DefaultServeMux, time.Duration(appConfig.idleTimeout)*time.Second, setIdle)
+		listener = pausable
+		watcher = newIdleWatcher(server, http.DefaultServeMux, time.Duration(appConfig.idleTimeout)*time.Second)
 	}
 
-	serveErr := make(chan error, 1)
 	go func() {
+		var err error
 		if len(appConfig.cert) > 0 && len(appConfig.key) > 0 {
-			serveErr <- server.ServeTLS(listener, appConfig.cert, appConfig.key)
+			err = server.ServeTLS(listener, appConfig.cert, appConfig.key)
 		} else {
-			serveErr <- server.Serve(listener)
+			err = server.Serve(listener)
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
 		}
 	}()
 
-	select {
-	case err := <-serveErr:
-		log.Fatal(err)
-	case <-shutdownCtx.Done():
-	case <-idleCtx.Done():
+	if watcher == nil {
+		<-shutdownCtx.Done()
+	} else if waitIdle(shutdownCtx, watcher, pausable) {
 		log.Printf("no requests for %d seconds, exit", appConfig.idleTimeout)
-		// a connection could be accepted at the last moment, and server.Shutdown drops connections without a request,
-		// so stop accepting, wait for the end of the accept loop, and serve the accepted connections first
-		_ = listener.Close()
-		_ = <-serveErr
-		server.SetKeepAlivesEnabled(false) // also closes idle connections
-		drainCtx, cancelDrain := context.WithTimeout(shutdownCtx, shutdownTimeout)
-		waitGroupContext(drainCtx, &conns)
-		cancelDrain()
+		// a request could still start at the last moment on an open connection, wait for it without a limit, until SIGINT/SIGTERM
+		_ = server.Shutdown(shutdownCtx)
+		waitGroupContext(shutdownCtx, appConfig.hijacked)
 	}
 
 	// a second Ctrl-C stops the server at once

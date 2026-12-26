@@ -150,7 +150,7 @@ func getConfig() (*Config, error) {
 			return nil, fmt.Errorf("error opening log file: %v", err)
 		}
 		log.SetOutput(fhLog)
-	} else if cfg.inetd && isSameFile(os.Stdin, os.Stderr) {
+	} else if cfg.inetd && isSameSocket(os.Stdin, os.Stderr) {
 		// stderr is the listening socket too, on Linux the first write to it would kill the server by SIGPIPE
 		log.SetOutput(io.Discard)
 	}

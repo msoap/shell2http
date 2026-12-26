@@ -3,8 +3,15 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -183,6 +190,119 @@ func Test_inetd_silentConnectionDoesNotBlockExit(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	expectExit(t, exited)
+}
+
+// a request on a connection accepted before the idle timeout, but sent after it, is not cut off,
+// and the server accepts other connections while it is running
+func Test_inetd_requestAfterIdleTimeout(t *testing.T) {
+	t.Parallel()
+	socket, addr := inetdSocket(t)
+	exited := startInetd(t, socket, "-inetd", "-idle-timeout=1", "/slow", "sleep 7; echo done", "/fast", "echo ok")
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	expectRunning(t, exited, 2500*time.Millisecond) // the timeout has expired, the server waits for the silent connection
+	if _, err := io.WriteString(conn, "GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 3 * time.Second}
+	if got := inetdGet(t, client, "http://"+addr+"/fast"); got != "ok" {
+		t.Errorf("got %q", got)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	resp, err := io.ReadAll(conn)
+	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(resp)), "done") {
+		t.Errorf("got %q, %v", resp, err)
+	}
+	expectExit(t, exited)
+}
+
+// writeTestCert - create a self-signed certificate, returns paths of the certificate and the key
+func writeTestCert(t *testing.T) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return certFile, keyFile
+}
+
+func Test_inetd_idleHTTP2ConnectionDoesNotDelayExit(t *testing.T) {
+	t.Parallel()
+	certFile, keyFile := writeTestCert(t)
+	socket, addr := inetdSocket(t)
+	exited := startInetd(t, socket, "-inetd", "-idle-timeout=1", "-cert="+certFile, "-key="+keyFile, "/x", "echo ok")
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		ForceAttemptHTTP2: true,
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, // self-signed certificate of this test
+	}}
+
+	resp, err := client.Get("https://" + addr + "/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("want HTTP/2, got %s", resp.Proto)
+	}
+
+	start := time.Now()
+	expectExit(t, exited)
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("the open connection has delayed the exit: %s", elapsed)
+	}
+}
+
+// in a terminal STDIN and STDERR are the same file, but not a socket, so errors must be printed
+func Test_inetd_errorWithSameStdinAndStderr(t *testing.T) {
+	t.Parallel()
+	file, err := os.OpenFile(filepath.Join(t.TempDir(), "tty"), os.O_RDWR|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+
+	cmd := inetdCommand(t, "-inetd", "/x", "date")
+	cmd.Stdin, cmd.Stderr = file, file
+	if err := cmd.Run(); err == nil {
+		t.Error("exit code must not be 0")
+	}
+	out, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "stdin is not a listening socket"; !strings.Contains(string(out), want) {
+		t.Errorf("got %q, want %q", out, want)
+	}
 }
 
 func Test_inetd_noIdleTimeout(t *testing.T) {
